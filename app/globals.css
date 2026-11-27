@@ -1,0 +1,133 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-canvas: #fafafa;
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #f2f3f6;
+  --bg-surface-hover: #e9ebef;
+  --border-hairline: #e3e5ec;
+  --border-strong: #cbd0dc;
+  --text-primary: #111317;
+  --text-secondary: #4b5160;
+  --text-muted: #737a8c;
+  --accent-primary: #d64e1e;
+  --accent-primary-hover: #be4217;
+  --accent-primary-fg: #ffffff;
+  --accent-soft: rgba(214, 78, 30, 0.1);
+}
+
+.dark {
+  --bg-canvas: #0d0e10;
+  --bg-surface: #14161a;
+  --bg-surface-elevated: #1b1e24;
+  --bg-surface-hover: #22262e;
+  --border-hairline: #262932;
+  --border-strong: #343946;
+  --text-primary: #f4f4f6;
+  --text-secondary: #a3a8b4;
+  --text-muted: #6f7585;
+  --accent-primary: #e85d2a;
+  --accent-primary-hover: #f26e3d;
+  --accent-primary-fg: #ffffff;
+  --accent-soft: rgba(232, 93, 42, 0.14);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display), var(--font-sans), ui-sans-serif, sans-serif;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+  }
+}
+
+/* Lightweight markdown prose styles for assistant responses */
+.kf-markdown {
+  font-size: 0.9375rem;
+  line-height: 1.65;
+  color: var(--text-primary);
+}
+
+.kf-markdown p + p {
+  margin-top: 0.75rem;
+}
+
+.kf-markdown ul,
+.kf-markdown ol {
+  margin-top: 0.5rem;
+  margin-bottom: 0.5rem;
+  padding-left: 1.25rem;
+}
+
+.kf-markdown ul {
+  list-style-type: disc;
+}
+
+.kf-markdown ol {
+  list-style-type: decimal;
+}
+
+.kf-markdown li + li {
+  margin-top: 0.25rem;
+}
+
+.kf-markdown strong {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.kf-markdown code {
+  font-size: 0.8125rem;
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: 5px;
+  padding: 0.125rem 0.375rem;
+}
+
+.kf-markdown pre {
+  margin-top: 0.75rem;
+  margin-bottom: 0.75rem;
+  padding: 0.75rem 1rem;
+  overflow-x: auto;
+  border-radius: 10px;
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-hairline);
+}
+
+.kf-markdown pre code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.kf-markdown a {
+  color: var(--accent-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
