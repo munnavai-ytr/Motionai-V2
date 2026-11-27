@@ -1,13 +1,27 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { PLACEHOLDER_ASSISTANT_REPLY } from "@/lib/constants";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { runAuditAndAutoFix } from "@/lib/motion-kit/audit";
+import { computeTotalDurationSeconds } from "@/lib/motion-kit/audit/rules";
+import type {
+  AuditReport,
+  AutoFixChange,
+  DirectorResult,
+  VideoPlanSummary,
+  VideoSpec,
+} from "@/lib/motion-kit/types";
 import {
   createThreadClient,
   getThreadWithMessagesClient,
+  readCachedThreadMetadata,
   sendMessagePairClient,
 } from "@/lib/supabase/queries";
-import type { AttachmentItem, Message, Thread } from "@/lib/types";
+import type {
+  AttachmentItem,
+  Message,
+  MessageMetadata,
+  Thread,
+} from "@/lib/types";
 
 interface UseActiveThreadOptions {
   threadId: string | null;
@@ -67,6 +81,35 @@ export function useActiveThread({
     };
   }, [threadId]);
 
+  // Derive the active video spec + QA state from the latest assistant video message
+  const latestVideoState = useMemo<{
+    spec: VideoSpec | null;
+    auditReport: AuditReport | null;
+    autoFixChanges: AutoFixChange[];
+  }>(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const meta = messages[i]?.metadata;
+      if (meta?.spec) {
+        return {
+          spec: meta.spec,
+          auditReport: meta.auditReport ?? null,
+          autoFixChanges: meta.autoFixChanges ?? [],
+        };
+      }
+    }
+    if (threadId) {
+      const cached = readCachedThreadMetadata(threadId);
+      if (cached?.spec) {
+        return {
+          spec: cached.spec,
+          auditReport: cached.auditReport ?? null,
+          autoFixChanges: cached.autoFixChanges ?? [],
+        };
+      }
+    }
+    return { spec: null, auditReport: null, autoFixChanges: [] };
+  }, [messages, threadId]);
+
   const sendMessage = useCallback(
     async (content: string, attachments: AttachmentItem[] = []) => {
       const trimmed = content.trim();
@@ -76,6 +119,7 @@ export function useActiveThread({
       setError(null);
 
       let targetThreadId = threadId;
+      const optimisticUserId = `optimistic-user-${Date.now()}`;
 
       try {
         if (!targetThreadId) {
@@ -87,44 +131,101 @@ export function useActiveThread({
           onThreadCreated?.(created);
         }
 
-        // Optimistic user + placeholder assistant messages
+        // Optimistically show the user's message immediately
         const optimisticUser: Message = {
-          id: `optimistic-user-${Date.now()}`,
+          id: optimisticUserId,
           thread_id: targetThreadId,
           role: "user",
           content: trimmed,
           attachments: attachments.length > 0 ? attachments : null,
+          metadata: null,
           created_at: new Date().toISOString(),
         };
 
-        const optimisticAssistant: Message = {
-          id: `optimistic-assistant-${Date.now()}`,
-          thread_id: targetThreadId,
-          role: "assistant",
-          content: PLACEHOLDER_ASSISTANT_REPLY,
-          attachments: null,
-          created_at: new Date(Date.now() + 10).toISOString(),
+        setMessages((prev) => [...prev, optimisticUser]);
+
+        // Call server-side Director AI planner
+        const history = messages
+          .slice(-8)
+          .map((m) => ({ role: m.role, content: m.content }));
+
+        const response = await fetch("/api/director", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: trimmed,
+            history,
+            currentSpec: latestVideoState.spec,
+          }),
+        });
+
+        const payload = (await response.json()) as {
+          result?: DirectorResult;
+          error?: string;
         };
 
-        setMessages((prev) => [...prev, optimisticUser, optimisticAssistant]);
+        if (!response.ok || !payload.result) {
+          throw new Error(
+            payload.error || "Director could not generate a video plan."
+          );
+        }
+
+        const directorResult = payload.result;
+        let assistantContent = directorResult.assistantMessage;
+        let assistantMetadata: MessageMetadata | null = null;
+        let threadTitleOverride: string | undefined = undefined;
+
+        if (directorResult.kind === "video" && directorResult.spec) {
+          // REQUIRED: Always run automated DOM + structural audit + autofix BEFORE displaying
+          const audited = runAuditAndAutoFix(directorResult.spec);
+
+          const summary: VideoPlanSummary = {
+            title: audited.spec.title,
+            aspectRatio: audited.spec.aspectRatio,
+            totalDurationSeconds: computeTotalDurationSeconds(
+              audited.spec.scenes
+            ),
+            sceneCount: audited.spec.scenes.length,
+            palette: audited.spec.palette,
+            mood: audited.spec.mood,
+            layoutsUsed: Array.from(
+              new Set(audited.spec.scenes.map((s) => s.layout))
+            ),
+            autoFixCount: audited.changes.length,
+            errorCount: audited.report.errorCount,
+            warningCount: audited.report.warningCount,
+          };
+
+          assistantMetadata = {
+            kind: "video",
+            spec: audited.spec,
+            auditReport: audited.report,
+            autoFixChanges: audited.changes,
+            summary,
+          };
+          threadTitleOverride = audited.spec.title;
+        } else {
+          assistantMetadata = { kind: "clarify" };
+        }
 
         const { userMessage, assistantMessage } = await sendMessagePairClient({
           threadId: targetThreadId,
           content: trimmed,
           attachments,
+          assistantContent,
+          assistantMetadata,
+          threadTitleOverride,
         });
 
-        setMessages((prev) =>
-          prev.map((msg) => {
-            if (msg.id === optimisticUser.id) return userMessage;
-            if (msg.id === optimisticAssistant.id) return assistantMessage;
-            return msg;
-          })
-        );
+        setMessages((prev) => [
+          ...prev.map((m) => (m.id === optimisticUserId ? userMessage : m)),
+          assistantMessage,
+        ]);
 
         onThreadUpdated?.();
         return targetThreadId;
       } catch (err) {
+        setMessages((prev) => prev.filter((m) => m.id !== optimisticUserId));
         setError(
           err instanceof Error ? err.message : "Could not send message"
         );
@@ -133,7 +234,13 @@ export function useActiveThread({
         setIsSending(false);
       }
     },
-    [threadId, onThreadCreated, onThreadUpdated]
+    [
+      threadId,
+      messages,
+      latestVideoState.spec,
+      onThreadCreated,
+      onThreadUpdated,
+    ]
   );
 
   return {
@@ -142,6 +249,9 @@ export function useActiveThread({
     isLoadingMessages,
     isSending,
     error,
+    activeSpec: latestVideoState.spec,
+    activeAuditReport: latestVideoState.auditReport,
+    activeAutoFixChanges: latestVideoState.autoFixChanges,
     sendMessage,
   };
 }

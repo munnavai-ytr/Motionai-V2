@@ -1,13 +1,16 @@
-import {
-  DEFAULT_THREAD_TITLE,
-  PLACEHOLDER_ASSISTANT_REPLY,
-} from "@/lib/constants";
+import { DEFAULT_THREAD_TITLE } from "@/lib/constants";
 import { createClient as createBrowserSupabase } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
-import type { AttachmentItem, Message, Thread } from "@/lib/types";
+import type {
+  AttachmentItem,
+  Message,
+  MessageMetadata,
+  Thread,
+} from "@/lib/types";
 
 const LOCAL_THREADS_KEY = "kinoframe-local-threads";
 const LOCAL_MESSAGES_KEY = "kinoframe-local-messages";
+const LOCAL_SPEC_CACHE_KEY = "kinoframe-thread-metadata-cache";
 
 function generateUuid(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -68,6 +71,35 @@ function writeLocalMessages(threadId: string, messages: Message[]): void {
     window.localStorage.setItem(LOCAL_MESSAGES_KEY, JSON.stringify(all));
   } catch {
     // Ignore storage quota errors
+  }
+}
+
+export function cacheThreadMetadata(
+  threadId: string,
+  metadata: MessageMetadata | null | undefined
+): void {
+  if (typeof window === "undefined" || !metadata?.spec) return;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_SPEC_CACHE_KEY);
+    const cache: Record<string, MessageMetadata> = raw ? JSON.parse(raw) : {};
+    cache[threadId] = metadata;
+    window.localStorage.setItem(LOCAL_SPEC_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function readCachedThreadMetadata(
+  threadId: string
+): MessageMetadata | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_SPEC_CACHE_KEY);
+    if (!raw) return null;
+    const cache = JSON.parse(raw) as Record<string, MessageMetadata>;
+    return cache[threadId] ?? null;
+  } catch {
+    return null;
   }
 }
 
@@ -174,9 +206,17 @@ export async function sendMessagePairClient(params: {
   threadId: string;
   content: string;
   attachments?: AttachmentItem[];
+  assistantContent: string;
+  assistantMetadata?: MessageMetadata | null;
+  threadTitleOverride?: string;
 }): Promise<{ userMessage: Message; assistantMessage: Message }> {
   const sanitizedAttachments = stripAttachmentBlobUrls(params.attachments);
-  const assistantText = PLACEHOLDER_ASSISTANT_REPLY;
+  const assistantText = params.assistantContent;
+  const assistantMetadata = params.assistantMetadata ?? null;
+
+  if (assistantMetadata?.spec) {
+    cacheThreadMetadata(params.threadId, assistantMetadata);
+  }
 
   if (!isSupabaseConfigured()) {
     const nowUser = new Date().toISOString();
@@ -186,6 +226,7 @@ export async function sendMessagePairClient(params: {
       role: "user",
       content: params.content,
       attachments: sanitizedAttachments,
+      metadata: null,
       created_at: nowUser,
     };
     const nowAssistant = new Date(Date.now() + 5).toISOString();
@@ -195,6 +236,7 @@ export async function sendMessagePairClient(params: {
       role: "assistant",
       content: assistantText,
       attachments: null,
+      metadata: assistantMetadata,
       created_at: nowAssistant,
     };
 
@@ -211,9 +253,10 @@ export async function sendMessagePairClient(params: {
         ? {
             ...t,
             title:
-              t.title === DEFAULT_THREAD_TITLE
+              params.threadTitleOverride ??
+              (t.title === DEFAULT_THREAD_TITLE
                 ? deriveThreadTitle(params.content)
-                : t.title,
+                : t.title),
             updated_at: nowAssistant,
           }
         : t
@@ -225,7 +268,6 @@ export async function sendMessagePairClient(params: {
 
   const supabase = createBrowserSupabase();
 
-  // TODO: Phase 2 — Replace placeholder assistant reply with real AI video planner response
   const { data: userMessageData, error: userError } = await supabase
     .from("messages")
     .insert({
@@ -241,34 +283,68 @@ export async function sendMessagePairClient(params: {
     throw new Error(userError.message);
   }
 
-  const { data: assistantMessageData, error: assistantError } = await supabase
+  let assistantMessageData: Message | null = null;
+  const { data: withMeta, error: assistantError } = await supabase
     .from("messages")
     .insert({
       thread_id: params.threadId,
       role: "assistant",
       content: assistantText,
       attachments: null,
+      metadata: assistantMetadata,
     })
     .select("*")
     .single();
 
   if (assistantError) {
-    throw new Error(assistantError.message);
+    // Graceful fallback if 0002_add_message_metadata.sql has not been applied yet
+    if (assistantError.message.toLowerCase().includes("metadata")) {
+      const { data: withoutMeta, error: retryError } = await supabase
+        .from("messages")
+        .insert({
+          thread_id: params.threadId,
+          role: "assistant",
+          content: assistantText,
+          attachments: null,
+        })
+        .select("*")
+        .single();
+      if (retryError) {
+        throw new Error(retryError.message);
+      }
+      assistantMessageData = {
+        ...(withoutMeta as Message),
+        metadata: assistantMetadata,
+      };
+    } else {
+      throw new Error(assistantError.message);
+    }
+  } else {
+    assistantMessageData = withMeta as Message;
   }
 
-  // Update thread title if it's still the default placeholder
-  await supabase
-    .from("threads")
-    .update({
-      title: deriveThreadTitle(params.content),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", params.threadId)
-    .eq("title", DEFAULT_THREAD_TITLE);
+  if (params.threadTitleOverride) {
+    await supabase
+      .from("threads")
+      .update({
+        title: params.threadTitleOverride,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", params.threadId);
+  } else {
+    await supabase
+      .from("threads")
+      .update({
+        title: deriveThreadTitle(params.content),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", params.threadId)
+      .eq("title", DEFAULT_THREAD_TITLE);
+  }
 
   return {
     userMessage: userMessageData as Message,
-    assistantMessage: assistantMessageData as Message,
+    assistantMessage: assistantMessageData,
   };
 }
 

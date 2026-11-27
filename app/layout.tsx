@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import {
   DM_Sans,
   JetBrains_Mono,
+  Noto_Sans_Bengali,
   Plus_Jakarta_Sans,
 } from "next/font/google";
 import { ThemeProvider } from "@/components/providers/theme-provider";
@@ -19,6 +20,13 @@ const dmSans = DM_Sans({
   subsets: ["latin"],
   weight: ["400", "500", "600"],
   variable: "--font-sans",
+  display: "swap",
+});
+
+const notoSansBengali = Noto_Sans_Bengali({
+  subsets: ["bengali"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-bengali",
   display: "swap",
 });
 
@@ -52,7 +60,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`dark ${plusJakarta.variable} ${dmSans.variable} ${jetbrainsMono.variable}`}
+      className={`dark ${plusJakarta.variable} ${dmSans.variable} ${notoSansBengali.variable} ${jetbrainsMono.variable}`}
       suppressHydrationWarning
     >
       <body className="min-h-screen antialiased selection:bg-[var(--accent-soft)] selection:text-[var(--text-primary)]">

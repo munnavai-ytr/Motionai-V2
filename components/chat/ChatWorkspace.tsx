@@ -51,6 +51,9 @@ export function ChatWorkspace({
     isLoadingMessages,
     isSending,
     error,
+    activeSpec,
+    activeAuditReport,
+    activeAutoFixChanges,
     sendMessage,
   } = useActiveThread({
     threadId,
@@ -169,6 +172,10 @@ export function ChatWorkspace({
           <StagePanel
             threadId={activeThread?.id ?? threadId}
             messageCount={messages.length}
+            spec={activeSpec}
+            auditReport={activeAuditReport}
+            autoFixChanges={activeAutoFixChanges}
+            isGenerating={isSending}
           />
         </div>
       </div>

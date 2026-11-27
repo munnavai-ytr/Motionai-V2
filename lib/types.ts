@@ -1,3 +1,10 @@
+import type {
+  AuditReport,
+  AutoFixChange,
+  VideoPlanSummary,
+  VideoSpec,
+} from "@/lib/motion-kit/types";
+
 export type MessageRole = "user" | "assistant";
 
 export interface AttachmentItem {
@@ -6,6 +13,14 @@ export interface AttachmentItem {
   size: number;
   type: string;
   previewUrl?: string;
+}
+
+export interface MessageMetadata {
+  kind?: "clarify" | "video";
+  spec?: VideoSpec;
+  auditReport?: AuditReport;
+  autoFixChanges?: AutoFixChange[];
+  summary?: VideoPlanSummary;
 }
 
 export interface Thread {
@@ -22,6 +37,7 @@ export interface Message {
   role: MessageRole;
   content: string;
   attachments: AttachmentItem[] | null;
+  metadata?: MessageMetadata | null;
   created_at: string;
 }
 
@@ -67,6 +83,7 @@ export interface Database {
           role: MessageRole;
           content: string;
           attachments: AttachmentItem[] | null;
+          metadata: MessageMetadata | null;
           created_at: string;
         };
         Insert: {
@@ -75,6 +92,7 @@ export interface Database {
           role: MessageRole;
           content: string;
           attachments?: AttachmentItem[] | null;
+          metadata?: MessageMetadata | null;
           created_at?: string;
         };
         Update: {
@@ -83,6 +101,7 @@ export interface Database {
           role?: MessageRole;
           content?: string;
           attachments?: AttachmentItem[] | null;
+          metadata?: MessageMetadata | null;
           created_at?: string;
         };
         Relationships: [
